@@ -12,7 +12,7 @@ describe('--benchmark mode', () => {
     );
 
     assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stdout, /mcp-slim v0\.1\.0/);
+    assert.match(run.stdout, /mcp-slim v0\.2\.0/);
     assert.match(run.stdout, /tools\/list JSON bytes/);
     assert.match(run.stdout, /Estimated tokens \(chars \/ 4\)/);
     assert.match(run.stdout, /BEFORE/);

@@ -20,9 +20,11 @@ Options:
   -v, --version         Show version
 
 Examples:
-  npx mcp-slim -- npx -y @mendable/firecrawl-mcp
+  npx -y github:Mrgon134/mcp-slim -- npx -y @mendable/firecrawl-mcp
   mcp-slim --keep scrape,crawl -- node ./my-server.js
   mcp-slim --benchmark -- node benchmarks/mock-bloated-server.js
+
+Flags after -- are passed unchanged to the upstream command.
 `;
 
 export function parseArgs(argv) {
@@ -37,6 +39,11 @@ export function parseArgs(argv) {
   };
 
   const args = [...argv];
+  // npx and some hosts forward the first `--` instead of consuming it.
+  // `-- --keep ...` and `-- --version` should still be treated as mcp-slim flags.
+  if (args[0] === '--' && typeof args[1] === 'string' && args[1].startsWith('-')) {
+    args.shift();
+  }
   const dash = args.indexOf('--');
   let upstream = [];
   let flags = args;
@@ -116,7 +123,12 @@ export async function main(argv) {
     args: options.args,
   });
 
-  await client.start();
+  try {
+    await client.start();
+  } catch (error) {
+    await client.close().catch(() => {});
+    throw error;
+  }
 
   if (options.benchmark) {
     try {
@@ -134,7 +146,15 @@ export async function main(argv) {
     return;
   }
 
-  const tools = await client.listAllTools();
+  let tools;
+  try {
+    tools = await client.listAllTools();
+  } catch (error) {
+    await client.close().catch(() => {});
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`Failed to list upstream tools: ${message}`);
+  }
+
   const catalog = new ToolCatalog({
     tools,
     keep: options.keep,

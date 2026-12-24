@@ -10,6 +10,8 @@ export const ErrorCode = {
 
 export const DEFAULT_PROTOCOL_VERSION = '2024-11-05';
 
+export const LATEST_PROTOCOL_VERSION = '2025-06-18';
+
 export const SUPPORTED_PROTOCOL_VERSIONS = new Set([
   '2024-11-05',
   '2025-03-26',
@@ -17,11 +19,59 @@ export const SUPPORTED_PROTOCOL_VERSIONS = new Set([
   '2025-11-25',
 ]);
 
+export const PASSTHROUGH_METHODS = new Set([
+  'resources/list',
+  'resources/read',
+  'resources/templates/list',
+  'resources/subscribe',
+  'resources/unsubscribe',
+  'prompts/list',
+  'prompts/get',
+  'completion/complete',
+  'logging/setLevel',
+]);
+
+export const FORWARDED_UPSTREAM_NOTIFICATIONS = new Set([
+  'notifications/message',
+  'notifications/progress',
+  'notifications/resources/updated',
+  'notifications/resources/list_changed',
+  'notifications/prompts/list_changed',
+  'notifications/tools/list_changed',
+]);
+
 export function negotiateProtocolVersion(requested) {
   if (typeof requested === 'string' && SUPPORTED_PROTOCOL_VERSIONS.has(requested)) {
     return requested;
   }
   return DEFAULT_PROTOCOL_VERSION;
+}
+
+export function advertisedCapabilities(upstream = {}) {
+  const source = upstream && typeof upstream === 'object' ? upstream : {};
+  const capabilities = {
+    tools: {
+      ...(source.tools && typeof source.tools === 'object' ? source.tools : {}),
+    },
+  };
+
+  if (source.tools?.listChanged) {
+    capabilities.tools.listChanged = true;
+  }
+  if (source.resources && typeof source.resources === 'object') {
+    capabilities.resources = { ...source.resources };
+  }
+  if (source.prompts && typeof source.prompts === 'object') {
+    capabilities.prompts = { ...source.prompts };
+  }
+  if (source.logging && typeof source.logging === 'object') {
+    capabilities.logging = { ...source.logging };
+  }
+  if (source.completions && typeof source.completions === 'object') {
+    capabilities.completions = { ...source.completions };
+  }
+
+  return capabilities;
 }
 
 export function jsonRpcResult(id, result) {

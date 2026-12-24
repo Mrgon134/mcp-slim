@@ -1,6 +1,6 @@
 {
-  "name": "mcp-slim",
-  "version": "0.1.0",
+  "name": "@mrgon134/mcp-slim",
+  "version": "0.2.0",
   "description": "Zero-dependency stdio MCP proxy that replaces bloated tools/list catalogs with search_tools and call_tool.",
   "type": "module",
   "bin": {
