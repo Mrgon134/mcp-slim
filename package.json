@@ -1,0 +1,40 @@
+{
+  "name": "mcp-slim",
+  "version": "0.1.0",
+  "description": "Zero-dependency stdio MCP proxy that replaces bloated tools/list catalogs with search_tools and call_tool.",
+  "type": "module",
+  "bin": {
+    "mcp-slim": "./bin/mcp-slim.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "benchmarks",
+    "scripts",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "author": "MrGon134 (https://github.com/Mrgon134)",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Mrgon134/mcp-slim.git"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "cli",
+    "proxy",
+    "stdio",
+    "tokens",
+    "llm"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "benchmark": "node scripts/run-benchmark.js",
+    "start": "node bin/mcp-slim.js"
+  }
+}

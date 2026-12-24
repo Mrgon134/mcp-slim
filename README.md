@@ -1,1 +1,247 @@
 # mcp-slim
+
+**Stop paying the MCP schema tax on every turn.**
+
+`mcp-slim` is a zero-dependency, MIT-licensed stdio MCP proxy. It sits in front of any MCP server, caches the full `tools/list` catalog, and exposes two tiny meta-tools to the host LLM: `search_tools` and `call_tool`.
+
+The model no longer has to swallow dozens of dense JSON schemas before it can do useful work.
+
+```bash
+npx mcp-slim -- <upstream-mcp-command> [args...]
+```
+
+Built by [@MrGon134](https://github.com/Mrgon134).
+
+---
+
+## The pre-call schema token tax
+
+Every MCP host injects the upstream `tools/list` payload into the model context **before the first tool call**. Firecrawl, Notion, Playwright, and similar servers ship long descriptions plus nested JSON Schema for every tool. That catalog is often tens of thousands of characters, and the host pays for it again on later turns.
+
+`mcp-slim` keeps the upstream server unchanged. The host sees:
+
+1. `search_tools` — BM25 / keyword search over tool name, description, and parameter names. Returns the top matches with a one-line description and the **exact** JSON input schema.
+2. `call_tool` — forwards `{ name, arguments }` to upstream `tools/call` and returns the upstream result untouched.
+
+Optional `--keep toolA,toolB` pins high-frequency tools next to the two meta-tools.
+
+---
+
+## Measured reduction
+
+Numbers below are from this repo:
+
+```bash
+npm run benchmark
+```
+
+That command starts `benchmarks/mock-bloated-server.js`, a 35-tool mock catalog modeled on Firecrawl, Notion, Playwright, Slack, GitHub, Jira, Salesforce, Drive, and Calendar MCP schemas, then prints the live `tools/list` comparison.
+
+```
+mcp-slim v0.1.0  ·  tools/list token tax
+
+Upstream command : node benchmarks/mock-bloated-server.js
+Upstream tools   : 35
+Kept tools       : (none)
+Exposed tools    : search_tools, call_tool
+
+┌──────────────────────────────┬──────────┬──────────┬─────────┐
+│ Metric                       │ BEFORE   │ AFTER    │ SAVED   │
+├──────────────────────────────┼──────────┼──────────┼─────────┤
+│ tools/list JSON bytes        │   38,600 │    1,111 │  97.12% │
+│ Estimated tokens (chars / 4) │    9,650 │      278 │  97.12% │
+└──────────────────────────────┴──────────┴──────────┴─────────┘
+```
+
+Token counts are estimated as **character length / 4**. That is a stable, tokenizer-agnostic proxy for prompt size, not a claim about any specific model tokenizer.
+
+Reproduce the same measurement against any stdio server:
+
+```bash
+mcp-slim --benchmark -- npx -y @mendable/firecrawl-mcp
+```
+
+---
+
+## Quickstart
+
+Requires Node.js 18+. No install-time dependencies.
+
+```bash
+git clone https://github.com/Mrgon134/mcp-slim.git
+cd mcp-slim
+npm test
+npm run benchmark
+```
+
+Drop-in proxy:
+
+```bash
+npx mcp-slim -- npx -y @mendable/firecrawl-mcp
+```
+
+Keep a couple of hot tools visible without a search round-trip:
+
+```bash
+npx mcp-slim --keep firecrawl_scrape,firecrawl_search -- npx -y @mendable/firecrawl-mcp
+```
+
+Limit `search_tools` hits (default 5):
+
+```bash
+npx mcp-slim --max-results 8 -- node ./my-mcp-server.js
+```
+
+---
+
+## Host configs
+
+Replace the upstream command with the MCP server you already run. `mcp-slim` only needs to wrap the stdio process.
+
+### Claude Code (`.mcp.json`)
+
+```json
+{
+  "mcpServers": {
+    "firecrawl": {
+      "command": "npx",
+      "args": ["-y", "mcp-slim", "--", "npx", "-y", "@mendable/firecrawl-mcp"]
+    }
+  }
+}
+```
+
+### Cursor (`.cursor/mcp.json`)
+
+```json
+{
+  "mcpServers": {
+    "playwright": {
+      "command": "npx",
+      "args": ["-y", "mcp-slim", "--keep", "browser_navigate,browser_snapshot,browser_click", "--", "npx", "-y", "@playwright/mcp@latest"]
+    }
+  }
+}
+```
+
+### Codex (`~/.codex/config.toml`)
+
+```toml
+[mcp_servers.notion]
+command = "npx"
+args = ["-y", "mcp-slim", "--", "npx", "-y", "@notionhq/notion-mcp-server"]
+```
+
+Local checkout, no npx publish required:
+
+```json
+{
+  "mcpServers": {
+    "docs": {
+      "command": "node",
+      "args": ["/absolute/path/to/mcp-slim/bin/mcp-slim.js", "--", "node", "/absolute/path/to/your-mcp-server.js"]
+    }
+  }
+}
+```
+
+---
+
+## How it works
+
+```
+ Host LLM / Claude Code / Cursor / Codex
+        │
+        │  tools/list  →  search_tools, call_tool  (+ optional --keep)
+        │  search_tools("scrape docs to markdown")
+        │  call_tool({ name: "firecrawl_scrape", arguments: { url } })
+        ▼
+ ┌─────────────────────────────────────────────┐
+ │ mcp-slim                                    │
+ │  • stdio JSON-RPC 2.0, newline-delimited    │
+ │  • caches upstream tools/list               │
+ │  • BM25 search over name/description/params │
+ │  • forwards tools/call unchanged            │
+ │  • stdout is reserved for JSON-RPC only     │
+ └─────────────────────────────────────────────┘
+        │
+        │  initialize → tools/list → tools/call
+        ▼
+ Upstream MCP server (Firecrawl, Notion, Playwright, …)
+```
+
+```mermaid
+sequenceDiagram
+    participant Host
+    participant Slim as mcp-slim
+    participant Up as Upstream MCP
+
+    Slim->>Up: initialize / tools/list
+    Up-->>Slim: full catalog (cached)
+    Host->>Slim: initialize
+    Slim-->>Host: search_tools + call_tool
+    Host->>Slim: tools/list
+    Slim-->>Host: tiny meta-tool schemas
+    Host->>Slim: search_tools("click submit")
+    Slim-->>Host: ranked tools + exact schemas
+    Host->>Slim: call_tool(browser_click, {...})
+    Slim->>Up: tools/call
+    Up-->>Slim: result
+    Slim-->>Host: upstream result untouched
+```
+
+Startup sequence:
+
+1. Spawn the upstream command with clean stdio pipes.
+2. Complete the MCP handshake and page through `tools/list`.
+3. Serve the host on stdin/stdout. Logs go to stderr only.
+4. Answer `search_tools` from the in-memory BM25 index.
+5. Forward `call_tool` (and any `--keep` tools) to upstream `tools/call`.
+
+---
+
+## CLI
+
+```
+mcp-slim [options] -- <upstream-mcp-command> [args...]
+
+  --keep <names>        Comma-separated upstream tools to expose directly
+  --max-results <n>     Max search_tools hits (default: 5)
+  --benchmark           Measure tools/list bytes and estimated tokens
+  -h, --help            Show help
+  -v, --version         Show version
+```
+
+`--benchmark` does not proxy. It connects, measures, prints the table, and exits.
+
+---
+
+## Tests
+
+```bash
+npm test
+```
+
+The suite uses `node --test` and covers:
+
+- stdio JSON-RPC handshake (`initialize`, `tools/list`, `tools/call`)
+- `search_tools` ranking and schema return
+- `call_tool` forwarding and error propagation
+- `--keep` passthrough
+- `--benchmark` output and >90% reduction
+- zero stdout pollution (every stdout line is compact JSON-RPC)
+
+---
+
+## Design constraints
+
+- **Zero dependencies.** Node.js standard library only.
+- **ESM CLI.** `bin/mcp-slim.js` is the installed `mcp-slim` entrypoint.
+- **Framing-safe stdio.** Proxy mode never writes banners, tables, or logs to stdout.
+- **Drop-in.** Upstream servers keep their own process, env, and tool implementations.
+
+---
+
+## License
+
+MIT © 2026 [MrGon134](https://github.com/Mrgon134)
