@@ -1,15 +1,17 @@
 import { oneLineDescription } from './protocol.js';
-import { Bm25Index } from './search.js';
+import { Bm25Index, normalizeExcludeSet } from './search.js';
 
 export const SEARCH_TOOLS_NAME = 'search_tools';
 export const CALL_TOOL_NAME = 'call_tool';
+export const DEFAULT_TAIL_RESULTS = 12;
+export const DEFAULT_SCORE_RATIO = 0.4;
 
 export function metaTools(maxResults) {
   return [
     {
       name: SEARCH_TOOLS_NAME,
       description:
-        'Search the upstream MCP tool catalog by keyword. Returns the top matching tools with a one-line description and the exact JSON input schema for each match. Call this before call_tool.',
+        'Search the upstream MCP tool catalog by keyword. Returns top matches with a one-line description and exact JSON input schema, plus an also_matching names-only tail for weaker hits. Pass exclude to skip tools already seen. Call this before call_tool. Re-query an exact tool name to fetch a tail tool schema.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -21,7 +23,13 @@ export function metaTools(maxResults) {
             type: 'integer',
             minimum: 1,
             maximum: maxResults,
-            description: `Maximum number of matches to return. Defaults to ${maxResults}.`,
+            description: `Maximum number of full matches to return. Defaults to ${maxResults}.`,
+          },
+          exclude: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              'Tool names to omit from both full results and the names-only also_matching tail. Matching is case-insensitive.',
           },
         },
         required: ['query'],
@@ -53,8 +61,16 @@ export function metaTools(maxResults) {
 }
 
 export class ToolCatalog {
-  constructor({ tools = [], keep = [], maxResults = 5 } = {}) {
+  constructor({
+    tools = [],
+    keep = [],
+    maxResults = 5,
+    tailResults = DEFAULT_TAIL_RESULTS,
+    scoreRatio = DEFAULT_SCORE_RATIO,
+  } = {}) {
     this.maxResults = maxResults;
+    this.tailResults = tailResults;
+    this.scoreRatio = scoreRatio;
     this.setTools(tools, keep);
   }
 
@@ -89,16 +105,37 @@ export class ToolCatalog {
     return { tools: this.exposedTools() };
   }
 
-  search(query, limit) {
+  search(query, limit, exclude) {
     const cap = this.maxResults;
     const requested = Number.isInteger(limit) ? limit : cap;
     const size = Math.min(Math.max(1, requested), cap);
-    return this.index.search(query, size).map(({ tool, score }) => ({
-      name: tool.name,
-      description: oneLineDescription(tool.description || tool.title || ''),
-      inputSchema: tool.inputSchema ?? { type: 'object' },
-      score: Number(score.toFixed(4)),
-    }));
+    const excluded = normalizeExcludeSet(exclude);
+    const ranked = this.index.rank(query, { exclude: excluded });
+    const results = [];
+    const alsoMatching = [];
+    const topScore = ranked[0]?.score ?? 0;
+    const cutoff = topScore * this.scoreRatio;
+
+    for (const { tool, score } of ranked) {
+      const keepFull =
+        results.length < size && (results.length === 0 || score >= cutoff);
+      if (keepFull) {
+        results.push({
+          name: tool.name,
+          description: oneLineDescription(tool.description || tool.title || ''),
+          inputSchema: tool.inputSchema ?? { type: 'object' },
+          score: Number(score.toFixed(4)),
+        });
+        continue;
+      }
+      if (alsoMatching.length < this.tailResults) {
+        alsoMatching.push(tool.name);
+        continue;
+      }
+      break;
+    }
+
+    return { results, also_matching: alsoMatching };
   }
 
   isKept(name) {

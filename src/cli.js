@@ -14,7 +14,9 @@ Usage:
 
 Options:
   --keep <names>        Comma-separated upstream tools to expose directly
-  --max-results <n>     Max search_tools hits (default: 5)
+  --max-results <n>     Max full search_tools hits (default: 5)
+  --tail-results <n>    Max names-only also_matching hits (default: 12)
+  --score-ratio <n>     Keep full hits scoring at least n * top score (default: 0.4)
   --benchmark           Measure tools/list bytes and estimated tokens
   -h, --help            Show this help
   -v, --version         Show version
@@ -31,6 +33,8 @@ export function parseArgs(argv) {
   const options = {
     keep: [],
     maxResults: 5,
+    tailResults: 12,
+    scoreRatio: 0.4,
     benchmark: false,
     help: false,
     version: false,
@@ -82,6 +86,28 @@ export function parseArgs(argv) {
         throw new Error('--max-results must be a positive integer');
       }
       options.maxResults = parsed;
+      continue;
+    }
+    if (flag === '--tail-results' || flag.startsWith('--tail-results=')) {
+      const value = flag.startsWith('--tail-results=')
+        ? flag.slice('--tail-results='.length)
+        : flags[++i];
+      const parsed = Number.parseInt(value, 10);
+      if (!Number.isInteger(parsed) || parsed < 0) {
+        throw new Error('--tail-results must be an integer >= 0');
+      }
+      options.tailResults = parsed;
+      continue;
+    }
+    if (flag === '--score-ratio' || flag.startsWith('--score-ratio=')) {
+      const value = flag.startsWith('--score-ratio=')
+        ? flag.slice('--score-ratio='.length)
+        : flags[++i];
+      const parsed = Number.parseFloat(value);
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) {
+        throw new Error('--score-ratio must be a number between 0 and 1');
+      }
+      options.scoreRatio = parsed;
       continue;
     }
     if (flag.startsWith('-')) {
@@ -137,6 +163,8 @@ export async function main(argv) {
         client,
         keep: options.keep,
         maxResults: options.maxResults,
+        tailResults: options.tailResults,
+        scoreRatio: options.scoreRatio,
         commandLine,
       });
       process.stdout.write(report.table);
@@ -159,6 +187,8 @@ export async function main(argv) {
     tools,
     keep: options.keep,
     maxResults: options.maxResults,
+    tailResults: options.tailResults,
+    scoreRatio: options.scoreRatio,
   });
 
   const proxy = new SlimProxy({ client, catalog });

@@ -4,6 +4,8 @@
  * Schema density is modeled on Firecrawl, Notion, and Playwright MCP catalogs.
  */
 
+import { pathToFileURL } from 'node:url';
+
 const PROTOCOL_VERSION = '2024-11-05';
 
 function str(description, extra = {}) {
@@ -860,22 +862,27 @@ function handleMessage(message) {
   }
 }
 
-let buffer = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf('\n')) !== -1) {
-    let line = buffer.slice(0, index);
-    buffer = buffer.slice(index + 1);
-    if (line.endsWith('\r')) line = line.slice(0, -1);
-    if (!line.trim()) continue;
-    try {
-      handleMessage(JSON.parse(line));
-    } catch {
-      send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
-    }
-  }
-});
+const isDirectRun =
+  Boolean(process.argv[1]) && import.meta.url === pathToFileURL(process.argv[1]).href;
 
-process.stdin.on('end', () => process.exit(0));
+if (isDirectRun) {
+  let buffer = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf('\n')) !== -1) {
+      let line = buffer.slice(0, index);
+      buffer = buffer.slice(index + 1);
+      if (line.endsWith('\r')) line = line.slice(0, -1);
+      if (!line.trim()) continue;
+      try {
+        handleMessage(JSON.parse(line));
+      } catch {
+        send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
+      }
+    }
+  });
+
+  process.stdin.on('end', () => process.exit(0));
+}

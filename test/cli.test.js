@@ -18,9 +18,25 @@ describe('CLI parsing and BM25 unit checks', () => {
     ]);
     assert.deepEqual(options.keep, ['a', 'b']);
     assert.equal(options.maxResults, 7);
+    assert.equal(options.tailResults, 12);
+    assert.equal(options.scoreRatio, 0.4);
     assert.equal(options.benchmark, true);
     assert.equal(options.command, 'node');
     assert.deepEqual(options.args, ['server.js', '--flag']);
+  });
+
+  it('parses tail-results and score-ratio overrides', () => {
+    const options = parseArgs([
+      '--tail-results',
+      '4',
+      '--score-ratio=0.25',
+      '--',
+      'node',
+      'server.js',
+    ]);
+    assert.equal(options.tailResults, 4);
+    assert.equal(options.scoreRatio, 0.25);
+    assert.equal(options.command, 'node');
   });
 
   it('passes flags after -- straight through to the upstream command', () => {
