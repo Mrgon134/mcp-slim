@@ -1,0 +1,146 @@
+import { ToolCatalog } from './catalog.js';
+import { runBenchmark } from './benchmark.js';
+import { UpstreamClient } from './mcp-client.js';
+import { SlimProxy } from './proxy.js';
+import { NAME, VERSION } from './version.js';
+
+const HELP = `${NAME} v${VERSION}
+
+Zero-dependency stdio MCP proxy that hides bloated tools/list catalogs.
+
+Usage:
+  mcp-slim [options] -- <upstream-mcp-command> [args...]
+  mcp-slim --benchmark [options] -- <upstream-mcp-command> [args...]
+
+Options:
+  --keep <names>        Comma-separated upstream tools to expose directly
+  --max-results <n>     Max search_tools hits (default: 5)
+  --benchmark           Measure tools/list bytes and estimated tokens
+  -h, --help            Show this help
+  -v, --version         Show version
+
+Examples:
+  npx mcp-slim -- npx -y @mendable/firecrawl-mcp
+  mcp-slim --keep scrape,crawl -- node ./my-server.js
+  mcp-slim --benchmark -- node benchmarks/mock-bloated-server.js
+`;
+
+export function parseArgs(argv) {
+  const options = {
+    keep: [],
+    maxResults: 5,
+    benchmark: false,
+    help: false,
+    version: false,
+    command: null,
+    args: [],
+  };
+
+  const args = [...argv];
+  const dash = args.indexOf('--');
+  let upstream = [];
+  let flags = args;
+
+  if (dash !== -1) {
+    flags = args.slice(0, dash);
+    upstream = args.slice(dash + 1);
+  }
+
+  for (let i = 0; i < flags.length; i += 1) {
+    const flag = flags[i];
+    if (flag === '--help' || flag === '-h') {
+      options.help = true;
+      continue;
+    }
+    if (flag === '--version' || flag === '-v') {
+      options.version = true;
+      continue;
+    }
+    if (flag === '--benchmark') {
+      options.benchmark = true;
+      continue;
+    }
+    if (flag === '--keep' || flag.startsWith('--keep=')) {
+      const value = flag.startsWith('--keep=') ? flag.slice('--keep='.length) : flags[++i];
+      if (!value) throw new Error('--keep requires a comma-separated list of tool names');
+      options.keep = value.split(',').map((item) => item.trim()).filter(Boolean);
+      continue;
+    }
+    if (flag === '--max-results' || flag.startsWith('--max-results=')) {
+      const value = flag.startsWith('--max-results=')
+        ? flag.slice('--max-results='.length)
+        : flags[++i];
+      const parsed = Number.parseInt(value, 10);
+      if (!Number.isInteger(parsed) || parsed < 1) {
+        throw new Error('--max-results must be a positive integer');
+      }
+      options.maxResults = parsed;
+      continue;
+    }
+    if (flag.startsWith('-')) {
+      throw new Error(`Unknown option: ${flag}`);
+    }
+    if (dash === -1) {
+      upstream = flags.slice(i);
+      break;
+    }
+    throw new Error(`Unexpected argument: ${flag}`);
+  }
+
+  if (upstream.length > 0) {
+    options.command = upstream[0];
+    options.args = upstream.slice(1);
+  }
+
+  return options;
+}
+
+export async function main(argv) {
+  const options = parseArgs(argv);
+
+  if (options.help) {
+    process.stdout.write(HELP);
+    return;
+  }
+  if (options.version) {
+    process.stdout.write(`${VERSION}\n`);
+    return;
+  }
+  if (!options.command) {
+    process.stderr.write(HELP);
+    throw new Error('Missing upstream MCP command. Use: mcp-slim -- <command> [args...]');
+  }
+
+  const client = new UpstreamClient({
+    command: options.command,
+    args: options.args,
+  });
+
+  await client.start();
+
+  if (options.benchmark) {
+    try {
+      const commandLine = [options.command, ...options.args].join(' ');
+      const report = await runBenchmark({
+        client,
+        keep: options.keep,
+        maxResults: options.maxResults,
+        commandLine,
+      });
+      process.stdout.write(report.table);
+    } finally {
+      await client.close();
+    }
+    return;
+  }
+
+  const tools = await client.listAllTools();
+  const catalog = new ToolCatalog({
+    tools,
+    keep: options.keep,
+    maxResults: options.maxResults,
+  });
+
+  const proxy = new SlimProxy({ client, catalog });
+  proxy.start();
+}
