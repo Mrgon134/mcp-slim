@@ -23,6 +23,54 @@ describe('CLI parsing and BM25 unit checks', () => {
     assert.deepEqual(options.args, ['server.js', '--flag']);
   });
 
+  it('passes flags after -- straight through to the upstream command', () => {
+    const options = parseArgs([
+      '--keep',
+      'alpha',
+      '--',
+      'npx',
+      '-y',
+      'upstream-server',
+      '--help',
+      '--version',
+      '--keep',
+      'not-ours',
+      '-y',
+      '--benchmark',
+    ]);
+    assert.equal(options.help, false);
+    assert.equal(options.version, false);
+    assert.equal(options.benchmark, false);
+    assert.deepEqual(options.keep, ['alpha']);
+    assert.equal(options.command, 'npx');
+    assert.deepEqual(options.args, [
+      '-y',
+      'upstream-server',
+      '--help',
+      '--version',
+      '--keep',
+      'not-ours',
+      '-y',
+      '--benchmark',
+    ]);
+  });
+
+  it('accepts a leading -- forwarded by npx before mcp-slim flags', () => {
+    const options = parseArgs([
+      '--',
+      '--keep',
+      'alpha',
+      '--',
+      'node',
+      'server.js',
+      '--help',
+    ]);
+    assert.deepEqual(options.keep, ['alpha']);
+    assert.equal(options.command, 'node');
+    assert.deepEqual(options.args, ['server.js', '--help']);
+    assert.equal(options.help, false);
+  });
+
   it('ranks exact tool-name tokens first', () => {
     const tools = [
       { name: 'firecrawl_scrape', description: 'Scrape a URL', inputSchema: { type: 'object', properties: { url: { type: 'string' } } } },

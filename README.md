@@ -7,7 +7,7 @@
 The model no longer has to swallow dozens of dense JSON schemas before it can do useful work.
 
 ```bash
-npx mcp-slim -- <upstream-mcp-command> [args...]
+npx -y github:Mrgon134/mcp-slim -- <upstream-mcp-command> [args...]
 ```
 
 Built by [@MrGon134](https://github.com/Mrgon134).
@@ -38,7 +38,7 @@ npm run benchmark
 That command starts `benchmarks/mock-bloated-server.js`, a 35-tool mock catalog modeled on Firecrawl, Notion, Playwright, Slack, GitHub, Jira, Salesforce, Drive, and Calendar MCP schemas, then prints the live `tools/list` comparison.
 
 ```
-mcp-slim v0.1.0  ·  tools/list token tax
+mcp-slim v0.2.0  ·  tools/list token tax
 
 Upstream command : node benchmarks/mock-bloated-server.js
 Upstream tools   : 35
@@ -58,7 +58,7 @@ Token counts are estimated as **character length / 4**. That is a stable, tokeni
 Reproduce the same measurement against any stdio server:
 
 ```bash
-mcp-slim --benchmark -- npx -y @mendable/firecrawl-mcp
+npx -y github:Mrgon134/mcp-slim --benchmark -- npx -y @mendable/firecrawl-mcp
 ```
 
 ---
@@ -77,20 +77,22 @@ npm run benchmark
 Drop-in proxy:
 
 ```bash
-npx mcp-slim -- npx -y @mendable/firecrawl-mcp
+npx -y github:Mrgon134/mcp-slim -- npx -y @mendable/firecrawl-mcp
 ```
 
 Keep a couple of hot tools visible without a search round-trip:
 
 ```bash
-npx mcp-slim --keep firecrawl_scrape,firecrawl_search -- npx -y @mendable/firecrawl-mcp
+npx -y github:Mrgon134/mcp-slim --keep firecrawl_scrape,firecrawl_search -- npx -y @mendable/firecrawl-mcp
 ```
 
 Limit `search_tools` hits (default 5):
 
 ```bash
-npx mcp-slim --max-results 8 -- node ./my-mcp-server.js
+npx -y github:Mrgon134/mcp-slim --max-results 8 -- node ./my-mcp-server.js
 ```
+
+The unscoped npm name `mcp-slim` belongs to a different package. Always run this repository with `npx -y github:Mrgon134/mcp-slim`. The published package name for a later npm release is `@mrgon134/mcp-slim`.
 
 ---
 
@@ -105,7 +107,7 @@ Replace the upstream command with the MCP server you already run. `mcp-slim` onl
   "mcpServers": {
     "firecrawl": {
       "command": "npx",
-      "args": ["-y", "mcp-slim", "--", "npx", "-y", "@mendable/firecrawl-mcp"]
+      "args": ["-y", "github:Mrgon134/mcp-slim", "--", "npx", "-y", "@mendable/firecrawl-mcp"]
     }
   }
 }
@@ -118,7 +120,7 @@ Replace the upstream command with the MCP server you already run. `mcp-slim` onl
   "mcpServers": {
     "playwright": {
       "command": "npx",
-      "args": ["-y", "mcp-slim", "--keep", "browser_navigate,browser_snapshot,browser_click", "--", "npx", "-y", "@playwright/mcp@latest"]
+      "args": ["-y", "github:Mrgon134/mcp-slim", "--keep", "browser_navigate,browser_snapshot,browser_click", "--", "npx", "-y", "@playwright/mcp@latest"]
     }
   }
 }
@@ -129,7 +131,7 @@ Replace the upstream command with the MCP server you already run. `mcp-slim` onl
 ```toml
 [mcp_servers.notion]
 command = "npx"
-args = ["-y", "mcp-slim", "--", "npx", "-y", "@notionhq/notion-mcp-server"]
+args = ["-y", "github:Mrgon134/mcp-slim", "--", "npx", "-y", "@notionhq/notion-mcp-server"]
 ```
 
 Local checkout, no npx publish required:
@@ -162,6 +164,7 @@ Local checkout, no npx publish required:
  │  • caches upstream tools/list               │
  │  • BM25 search over name/description/params │
  │  • forwards tools/call unchanged            │
+ │  • forwards resources, prompts, logging     │
  │  • stdout is reserved for JSON-RPC only     │
  └─────────────────────────────────────────────┘
         │
@@ -230,6 +233,13 @@ The suite uses `node --test` and covers:
 - `--keep` passthrough
 - `--benchmark` output and >90% reduction
 - zero stdout pollution (every stdout line is compact JSON-RPC)
+- `resources/*`, `prompts/*`, `completion/complete`, and `logging/setLevel` passthrough
+- `notifications/tools/list_changed` catalog refresh
+- camelCase, snake_case, and kebab-case search
+- flags after `--` passed through to the upstream command
+- upstream `tools/list` pagination
+- chunked UTF-8 JSON-RPC framing
+- clean shutdown with no orphaned upstream process
 
 ---
 

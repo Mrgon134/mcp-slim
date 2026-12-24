@@ -5,7 +5,10 @@ export function tokenize(text) {
   if (text == null) return [];
   const normalized = String(text)
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .replace(/[_\-./]+/g, ' ')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/([A-Za-z])([0-9])/g, '$1 $2')
+    .replace(/([0-9])([A-Za-z])/g, '$1 $2')
+    .replace(/[_\-./:\\]+/g, ' ')
     .toLowerCase();
   return normalized.split(/[^a-z0-9]+/).filter((token) => token.length > 0);
 }

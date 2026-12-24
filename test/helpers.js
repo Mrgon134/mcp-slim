@@ -5,14 +5,25 @@ import { fileURLToPath } from 'node:url';
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const CLI = path.join(ROOT, 'bin', 'mcp-slim.js');
 export const MOCK_SERVER = path.join(ROOT, 'benchmarks', 'mock-bloated-server.js');
+export const PROTOCOL_SERVER = path.join(ROOT, 'test', 'fixtures', 'protocol-server.js');
 
-export function spawnProxy(extraArgs = []) {
+export function spawnProxy(extraArgs = [], options = {}) {
+  return spawnProxyWith({
+    extraArgs,
+    command: process.execPath,
+    args: [options.server ?? MOCK_SERVER, ...(options.serverArgs ?? [])],
+    env: options.env,
+  });
+}
+
+export function spawnProxyWith({ extraArgs = [], command, args = [], env } = {}) {
   const child = spawn(
     process.execPath,
-    [CLI, ...extraArgs, '--', process.execPath, MOCK_SERVER],
+    [CLI, ...extraArgs, '--', command, ...args],
     {
       cwd: ROOT,
       stdio: ['pipe', 'pipe', 'pipe'],
+      env: env ? { ...process.env, ...env } : process.env,
     },
   );
 
@@ -91,6 +102,41 @@ export async function request(state, id, method, params) {
     throw new Error(`Expected response id ${id}, got ${JSON.stringify(message)}`);
   }
   return message;
+}
+
+export function isRpcResponse(message, id) {
+  return Boolean(
+    message &&
+      message.id === id &&
+      typeof message.method !== 'string' &&
+      (Object.prototype.hasOwnProperty.call(message, 'result') ||
+        Object.prototype.hasOwnProperty.call(message, 'error')),
+  );
+}
+
+export async function requestCollecting(state, id, method, params, timeoutMs = 8000) {
+  send(state, { jsonrpc: '2.0', id, method, ...(params !== undefined ? { params } : {}) });
+  const notifications = [];
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const remaining = Math.max(1, deadline - Date.now());
+    const message = await readMessage(state, remaining);
+    if (isRpcResponse(message, id)) {
+      return { response: message, notifications };
+    }
+    notifications.push(message);
+  }
+  throw new Error(`Timed out waiting for response id ${id}. stderr=${state.stderr}`);
+}
+
+export async function waitForNotification(state, method, timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const remaining = Math.max(1, deadline - Date.now());
+    const message = await readMessage(state, remaining);
+    if (message.method === method) return message;
+  }
+  throw new Error(`Timed out waiting for notification ${method}. stderr=${state.stderr}`);
 }
 
 export async function handshake(state) {

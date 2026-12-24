@@ -1,4 +1,7 @@
+import { StringDecoder } from 'node:string_decoder';
 import { ErrorCode, jsonRpcError } from './protocol.js';
+
+const DEFAULT_MAX_LINE_BYTES = 16 * 1024 * 1024;
 
 /**
  * Newline-delimited JSON-RPC transport.
@@ -11,9 +14,17 @@ export function writeMessage(stream, message) {
   return stream.write(line);
 }
 
-export function attachLineReader(stream, { onMessage, onParseError, onEnd } = {}) {
+function toBuffer(chunk) {
+  if (Buffer.isBuffer(chunk)) return chunk;
+  if (chunk instanceof Uint8Array) return Buffer.from(chunk);
+  return Buffer.from(String(chunk), 'utf8');
+}
+
+export function attachLineReader(stream, { onMessage, onParseError, onEnd, maxLineBytes = DEFAULT_MAX_LINE_BYTES } = {}) {
+  const decoder = new StringDecoder('utf8');
   let buffer = '';
-  stream.setEncoding('utf8');
+  let bufferedBytes = 0;
+  let ended = false;
 
   const flushLine = (raw) => {
     let line = raw;
@@ -27,21 +38,52 @@ export function attachLineReader(stream, { onMessage, onParseError, onEnd } = {}
     }
   };
 
-  stream.on('data', (chunk) => {
-    buffer += chunk;
+  const consume = (text, byteLength) => {
+    buffer += text;
+    bufferedBytes += byteLength;
+    if (bufferedBytes > maxLineBytes && buffer.indexOf('\n') === -1) {
+      const error = new Error(`JSON-RPC line exceeded ${maxLineBytes} bytes`);
+      buffer = '';
+      bufferedBytes = 0;
+      onParseError?.(error, '');
+      return;
+    }
+
     let index;
     while ((index = buffer.indexOf('\n')) !== -1) {
       const line = buffer.slice(0, index);
       buffer = buffer.slice(index + 1);
+      bufferedBytes = Buffer.byteLength(buffer, 'utf8');
       flushLine(line);
     }
+  };
+
+  stream.on('data', (chunk) => {
+    if (ended) return;
+    if (typeof chunk === 'string') {
+      consume(chunk, Buffer.byteLength(chunk, 'utf8'));
+      return;
+    }
+    const buf = toBuffer(chunk);
+    consume(decoder.write(buf), buf.length);
   });
 
-  stream.on('end', () => {
+  const finish = () => {
+    if (ended) return;
+    ended = true;
+    const tail = decoder.end();
+    if (tail) {
+      buffer += tail;
+      bufferedBytes = Buffer.byteLength(buffer, 'utf8');
+    }
     if (buffer.trim()) flushLine(buffer);
     buffer = '';
+    bufferedBytes = 0;
     onEnd?.();
-  });
+  };
+
+  stream.on('end', finish);
+  stream.on('close', finish);
 
   stream.on('error', (error) => {
     onParseError?.(error, '');
@@ -50,6 +92,16 @@ export function attachLineReader(stream, { onMessage, onParseError, onEnd } = {}
 
 export function parseErrorResponse(id = null) {
   return jsonRpcError(id, ErrorCode.PARSE_ERROR, 'Parse error');
+}
+
+function pendingKeyCandidates(id) {
+  const keys = [id];
+  if (typeof id === 'number' && Number.isFinite(id)) keys.push(String(id));
+  if (typeof id === 'string' && id.trim() !== '' && Number.isFinite(Number(id))) {
+    const numeric = Number(id);
+    if (String(numeric) === id) keys.push(numeric);
+  }
+  return keys;
 }
 
 export class JsonRpcPeer {
@@ -61,6 +113,7 @@ export class JsonRpcPeer {
     onInvalid,
     timeoutMs = 30000,
     emitParseErrors = true,
+    maxLineBytes = DEFAULT_MAX_LINE_BYTES,
   }) {
     this.input = input;
     this.output = output;
@@ -74,6 +127,7 @@ export class JsonRpcPeer {
     this.closed = false;
 
     attachLineReader(input, {
+      maxLineBytes,
       onMessage: (message) => this.#dispatch(message),
       onParseError: (error, line) => {
         this.onInvalid?.(error, line);
@@ -124,6 +178,17 @@ export class JsonRpcPeer {
     this.pending.clear();
   }
 
+  #takePending(id) {
+    for (const key of pendingKeyCandidates(id)) {
+      const pending = this.pending.get(key);
+      if (pending) {
+        this.pending.delete(key);
+        return pending;
+      }
+    }
+    return null;
+  }
+
   #dispatch(message) {
     if (Array.isArray(message)) {
       for (const item of message) this.#dispatch(item);
@@ -139,10 +204,9 @@ export class JsonRpcPeer {
         (Object.prototype.hasOwnProperty.call(message, 'result') ||
           Object.prototype.hasOwnProperty.call(message, 'error')) &&
         typeof message.method !== 'string') {
-      const pending = this.pending.get(message.id);
+      const pending = this.#takePending(message.id);
       if (!pending) return;
       clearTimeout(pending.timer);
-      this.pending.delete(message.id);
       if (message.error) {
         const err = new Error(message.error.message || 'JSON-RPC error');
         err.rpc = message.error;

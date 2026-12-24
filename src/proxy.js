@@ -2,6 +2,7 @@ import { CALL_TOOL_NAME, SEARCH_TOOLS_NAME, ToolCatalog } from './catalog.js';
 import { JsonRpcPeer, writeMessage } from './jsonrpc.js';
 import {
   ErrorCode,
+  advertisedCapabilities,
   jsonRpcError,
   jsonRpcResult,
   negotiateProtocolVersion,
@@ -17,6 +18,8 @@ const INSTRUCTIONS = [
   'Do not guess upstream tool names or argument shapes.',
 ].join(' ');
 
+const LOCAL_METHODS = new Set(['initialize', 'ping', 'tools/list', 'tools/call']);
+
 export class SlimProxy {
   constructor({ client, catalog, stdin = process.stdin, stdout = process.stdout }) {
     this.client = client;
@@ -26,9 +29,14 @@ export class SlimProxy {
     this.initialized = false;
     this.ready = false;
     this.peer = null;
+    this.refreshing = null;
+    this.closing = false;
   }
 
   start() {
+    this.client.setNotificationHandler((message) => this.#handleUpstreamNotification(message));
+    this.client.setRequestHandler((message) => this.#handleUpstreamRequest(message));
+
     this.peer = new JsonRpcPeer({
       input: this.stdin,
       output: this.stdout,
@@ -39,20 +47,34 @@ export class SlimProxy {
       },
     });
 
-    let closing = false;
-    const shutdown = () => {
-      if (closing) return;
-      closing = true;
-      this.client.close().finally(() => process.exit(0));
+    const shutdown = (signal) => {
+      this.shutdown(signal).catch((error) => {
+        process.stderr.write(`mcp-slim: shutdown failed: ${error.message}\n`);
+        process.exit(1);
+      });
     };
 
-    this.stdin.on('end', shutdown);
-    process.on('SIGINT', shutdown);
-    process.on('SIGTERM', shutdown);
+    this.stdin.on('end', () => shutdown('stdin'));
+    process.on('SIGINT', () => shutdown('SIGINT'));
+    process.on('SIGTERM', () => shutdown('SIGTERM'));
 
-    this.client.child.on('exit', (code) => {
-      if (!closing) process.exit(code ?? 1);
+    this.client.child.on('exit', (code, signal) => {
+      if (this.closing) return;
+      process.stderr.write(
+        `mcp-slim: upstream MCP server exited unexpectedly (code=${code}, signal=${signal})\n`,
+      );
+      process.exit(code ?? 1);
     });
+  }
+
+  async shutdown() {
+    if (this.closing) return;
+    this.closing = true;
+    try {
+      await this.client.close();
+    } finally {
+      process.exit(0);
+    }
   }
 
   async #handleNotification(message) {
@@ -60,9 +82,59 @@ export class SlimProxy {
       this.initialized = true;
       return;
     }
-    if (message.method === 'notifications/cancelled') {
+    this.client.notify(message.method, message.params);
+  }
+
+  async #handleUpstreamNotification(message) {
+    if (message.method === 'notifications/tools/list_changed') {
+      try {
+        await this.#refreshCatalog();
+      } catch (error) {
+        process.stderr.write(`mcp-slim: failed to refresh tools after list_changed: ${error.message}\n`);
+      }
+    }
+    writeMessage(this.stdout, {
+      jsonrpc: '2.0',
+      method: message.method,
+      ...(message.params !== undefined ? { params: message.params } : {}),
+    });
+  }
+
+  async #handleUpstreamRequest(message) {
+    if (!this.peer) {
+      this.client.reply({
+        jsonrpc: '2.0',
+        id: message.id,
+        error: { code: -32000, message: 'Host connection is not ready' },
+      });
       return;
     }
+
+    try {
+      const result = await this.peer.request(message.method, message.params);
+      this.client.reply({ jsonrpc: '2.0', id: message.id, result: result ?? {} });
+    } catch (error) {
+      if (error?.rpc) {
+        this.client.reply({ jsonrpc: '2.0', id: message.id, error: error.rpc });
+        return;
+      }
+      this.client.reply({
+        jsonrpc: '2.0',
+        id: message.id,
+        error: { code: -32603, message: error.message || 'Internal error' },
+      });
+    }
+  }
+
+  async #refreshCatalog() {
+    if (this.refreshing) return this.refreshing;
+    this.refreshing = (async () => {
+      const tools = await this.client.listAllTools();
+      this.catalog.setTools(tools);
+    })().finally(() => {
+      this.refreshing = null;
+    });
+    return this.refreshing;
   }
 
   async #handleRequest(message) {
@@ -100,6 +172,12 @@ export class SlimProxy {
         return;
       }
 
+      if (!LOCAL_METHODS.has(method)) {
+        const result = await this.client.request(method, params);
+        writeMessage(this.stdout, jsonRpcResult(id, result ?? {}));
+        return;
+      }
+
       writeMessage(
         this.stdout,
         jsonRpcError(id, ErrorCode.METHOD_NOT_FOUND, `Method not found: ${method}`),
@@ -124,9 +202,7 @@ export class SlimProxy {
     const protocolVersion = negotiateProtocolVersion(params?.protocolVersion);
     return {
       protocolVersion,
-      capabilities: {
-        tools: {},
-      },
+      capabilities: advertisedCapabilities(this.client.capabilities),
       serverInfo: {
         name: NAME,
         version: VERSION,
