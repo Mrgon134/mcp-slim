@@ -20,7 +20,7 @@ Every MCP host injects the upstream `tools/list` payload into the model context 
 
 `mcp-slim` keeps the upstream server unchanged. The host sees:
 
-1. `search_tools` — BM25 / keyword search over tool name, description, and parameter names. Returns the top matches with a one-line description and the **exact** JSON input schema.
+1. `search_tools` — BM25 / keyword search over tool name, description, and parameter names. Strong matches return a one-line description and the **exact** JSON input schema. Weaker matches are listed by name only in `also_matching`. Pass `exclude` to skip tools already seen.
 2. `call_tool` — forwards `{ name, arguments }` to upstream `tools/call` and returns the upstream result untouched.
 
 Optional `--keep toolA,toolB` pins high-frequency tools next to the two meta-tools.
@@ -38,7 +38,7 @@ npm run benchmark
 That command starts `benchmarks/mock-bloated-server.js`, a 35-tool mock catalog modeled on Firecrawl, Notion, Playwright, Slack, GitHub, Jira, Salesforce, Drive, and Calendar MCP schemas, then prints the live `tools/list` comparison.
 
 ```
-mcp-slim v0.2.0  ·  tools/list token tax
+mcp-slim v0.3.0  ·  tools/list token tax
 
 Upstream command : node benchmarks/mock-bloated-server.js
 Upstream tools   : 35
@@ -48,8 +48,8 @@ Exposed tools    : search_tools, call_tool
 ┌──────────────────────────────┬──────────┬──────────┬─────────┐
 │ Metric                       │ BEFORE   │ AFTER    │ SAVED   │
 ├──────────────────────────────┼──────────┼──────────┼─────────┤
-│ tools/list JSON bytes        │   38,600 │    1,111 │  97.12% │
-│ Estimated tokens (chars / 4) │    9,650 │      278 │  97.12% │
+│ tools/list JSON bytes        │   38,600 │    1,419 │  96.32% │
+│ Estimated tokens (chars / 4) │    9,650 │      355 │  96.32% │
 └──────────────────────────────┴──────────┴──────────┴─────────┘
 ```
 
@@ -71,6 +71,7 @@ Requires Node.js 18+. No install-time dependencies.
 git clone https://github.com/Mrgon134/mcp-slim.git
 cd mcp-slim
 npm test
+npm run eval
 npm run benchmark
 ```
 
@@ -86,11 +87,30 @@ Keep a couple of hot tools visible without a search round-trip:
 npx -y github:Mrgon134/mcp-slim --keep firecrawl_scrape,firecrawl_search -- npx -y @mendable/firecrawl-mcp
 ```
 
-Limit `search_tools` hits (default 5):
+Limit full `search_tools` hits (default 5) and the names-only tail (default 12):
 
 ```bash
-npx -y github:Mrgon134/mcp-slim --max-results 8 -- node ./my-mcp-server.js
+npx -y github:Mrgon134/mcp-slim --max-results 8 --tail-results 12 -- node ./my-mcp-server.js
 ```
+
+`search_tools` accepts an optional `exclude` array so the model can skip tools it already inspected:
+
+```json
+{ "query": "create github issue", "exclude": ["github_create_issue"] }
+```
+
+A typical response keeps schemas on the strongest hits and names only on the long tail:
+
+```json
+{
+  "query": "create",
+  "resultCount": 5,
+  "results": [{ "name": "salesforce_create_account", "description": "...", "inputSchema": { "type": "object" }, "score": 12.3 }],
+  "also_matching": ["stripe_create_payment_intent", "github_create_branch"]
+}
+```
+
+Re-query an exact tail name to load that tool's schema, then invoke it with `call_tool`.
 
 The unscoped npm name `mcp-slim` belongs to a different package. Always run this repository with `npx -y github:Mrgon134/mcp-slim`. The published package name for a later npm release is `@mrgon134/mcp-slim`.
 
@@ -156,6 +176,7 @@ Local checkout, no npx publish required:
         │
         │  tools/list  →  search_tools, call_tool  (+ optional --keep)
         │  search_tools("scrape docs to markdown")
+        │  also_matching names → search_tools("firecrawl_scrape") for the schema
         │  call_tool({ name: "firecrawl_scrape", arguments: { url } })
         ▼
  ┌─────────────────────────────────────────────┐
@@ -186,7 +207,7 @@ sequenceDiagram
     Host->>Slim: tools/list
     Slim-->>Host: tiny meta-tool schemas
     Host->>Slim: search_tools("click submit")
-    Slim-->>Host: ranked tools + exact schemas
+    Slim-->>Host: ranked tools + exact schemas + also_matching names
     Host->>Slim: call_tool(browser_click, {...})
     Slim->>Up: tools/call
     Up-->>Slim: result
@@ -209,13 +230,39 @@ Startup sequence:
 mcp-slim [options] -- <upstream-mcp-command> [args...]
 
   --keep <names>        Comma-separated upstream tools to expose directly
-  --max-results <n>     Max search_tools hits (default: 5)
+  --max-results <n>     Max full search_tools hits (default: 5)
+  --tail-results <n>    Max names-only also_matching hits (default: 12)
+  --score-ratio <n>     Keep full hits scoring at least n * top score (default: 0.4)
   --benchmark           Measure tools/list bytes and estimated tokens
   -h, --help            Show help
   -v, --version         Show version
 ```
 
 `--benchmark` does not proxy. It connects, measures, prints the table, and exits.
+
+---
+
+## Search evaluation
+
+```bash
+npm run eval
+```
+
+This offline suite ranks 20 model-style queries against a 47-tool catalog spanning GitHub, GitLab, Slack, Discord, Postgres, MySQL, Filesystem, Stripe, and Salesforce, including close distractors. It makes no network or LLM calls.
+
+Current deterministic results:
+
+```
+Top-1 recall      : 20/20 (100.0%)
+Top-3 recall      : 20/20 (100.0%)
+Avg search tokens : 450.8
+Full dump tokens  : 5043
+Token savings     : 91.1% vs full schema dump
+Exclude cases     : pass
+Names-only tail   : pass
+```
+
+`npm test` asserts the same recall, exclude, tail, and token-savings thresholds so ranking regressions fail CI.
 
 ---
 
@@ -228,7 +275,8 @@ npm test
 The suite uses `node --test` and covers:
 
 - stdio JSON-RPC handshake (`initialize`, `tools/list`, `tools/call`)
-- `search_tools` ranking and schema return
+- `search_tools` ranking, schema return, `exclude`, and the names-only `also_matching` tail
+- deterministic search eval recall and token savings
 - `call_tool` forwarding and error propagation
 - `--keep` passthrough
 - `--benchmark` output and >90% reduction

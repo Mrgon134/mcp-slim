@@ -82,10 +82,23 @@ export function renderBenchmarkTable({
   ].join('\n');
 }
 
-export async function runBenchmark({ client, keep, maxResults, commandLine }) {
+export async function runBenchmark({
+  client,
+  keep,
+  maxResults,
+  tailResults,
+  scoreRatio,
+  commandLine,
+}) {
   const upstreamTools = await client.listAllTools();
   const before = measureToolsList({ tools: upstreamTools });
-  const catalog = new ToolCatalog({ tools: upstreamTools, keep, maxResults });
+  const catalog = new ToolCatalog({
+    tools: upstreamTools,
+    keep,
+    maxResults,
+    tailResults,
+    scoreRatio,
+  });
   const after = measureToolsList(catalog.toolsListResult());
   const table = renderBenchmarkTable({
     commandLine,

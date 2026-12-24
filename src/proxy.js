@@ -14,6 +14,7 @@ const INSTRUCTIONS = [
   'This server is an mcp-slim proxy in front of an upstream MCP server.',
   'The host sees two meta-tools instead of the full upstream catalog.',
   '1. Call search_tools with a keyword query to retrieve matching tool names, one-line descriptions, and exact JSON input schemas.',
+  'Weaker matches are listed by name only in also_matching; re-query an exact tool name to load that schema. Pass exclude to skip tools already seen.',
   '2. Call call_tool with { name, arguments } to invoke the chosen upstream tool.',
   'Do not guess upstream tool names or argument shapes.',
 ].join(' ');
@@ -246,12 +247,22 @@ export class SlimProxy {
       return toolTextResult('search_tools requires a non-empty string "query".', true);
     }
     const limit = args?.limit;
-    const results = this.catalog.search(query, Number.isInteger(limit) ? limit : undefined);
-    return toolTextResult({
-      query,
-      resultCount: results.length,
-      results,
-    });
+    try {
+      const { results, also_matching } = this.catalog.search(
+        query,
+        Number.isInteger(limit) ? limit : undefined,
+        args?.exclude,
+      );
+      return toolTextResult({
+        query,
+        resultCount: results.length,
+        results,
+        also_matching,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return toolTextResult(`search_tools ${message}.`, true);
+    }
   }
 
   async #forwardCall(args) {

@@ -94,25 +94,52 @@ export class Bm25Index {
     return score;
   }
 
-  search(query, limit = 5) {
+  rank(query, { exclude } = {}) {
     const queryTokens = tokenize(query);
     if (queryTokens.length === 0) return [];
 
+    const excluded = exclude instanceof Set ? exclude : normalizeExcludeSet(exclude);
     const queryLower = String(query).trim().toLowerCase();
-    const ranked = this.docs
+    return this.docs
       .map((doc) => {
         let score = this.scoreDoc(doc, queryTokens);
         if (doc.nameLower === queryLower) score += 100;
         else if (doc.nameLower.includes(queryLower) && queryLower.length >= 3) score += 8;
-        return { tool: doc.tool, score };
+        return { tool: doc.tool, score, nameLower: doc.nameLower };
       })
-      .filter((entry) => entry.score > 0)
-      .sort((a, b) => b.score - a.score || a.tool.name.localeCompare(b.tool.name));
+      .filter((entry) => entry.score > 0 && !excluded.has(entry.nameLower))
+      .sort((a, b) => b.score - a.score || a.tool.name.localeCompare(b.tool.name))
+      .map(({ tool, score }) => ({ tool, score }));
+  }
 
-    return ranked.slice(0, Math.max(1, limit));
+  search(query, limit = 5, options = {}) {
+    return this.rank(query, options).slice(0, Math.max(1, limit));
   }
 }
 
-export function searchTools(tools, query, limit = 5) {
-  return new Bm25Index(tools).search(query, limit);
+export function normalizeExcludeSet(exclude) {
+  const excluded = new Set();
+  if (exclude == null) return excluded;
+  if (!Array.isArray(exclude)) {
+    throw new Error('exclude must be an array of tool names');
+  }
+  if (exclude.length > 100) {
+    throw new Error('exclude cannot contain more than 100 tool names');
+  }
+  for (const item of exclude) {
+    if (typeof item !== 'string') {
+      throw new Error('exclude entries must be strings');
+    }
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    if (trimmed.length > 200) {
+      throw new Error('exclude entries must be 200 characters or fewer');
+    }
+    excluded.add(trimmed.toLowerCase());
+  }
+  return excluded;
+}
+
+export function searchTools(tools, query, limit = 5, options = {}) {
+  return new Bm25Index(tools).search(query, limit, options);
 }

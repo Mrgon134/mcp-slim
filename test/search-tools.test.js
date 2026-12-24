@@ -53,6 +53,7 @@ describe('search_tools relevance ranking and schema return', () => {
     const listed = await request(proxy, 2, 'tools/list', {});
     const searchTool = listed.result.tools.find((tool) => tool.name === 'search_tools');
     assert.equal(searchTool.inputSchema.properties.limit.maximum, 2);
+    assert.equal(searchTool.inputSchema.properties.exclude.type, 'array');
 
     const response = await request(proxy, 3, 'tools/call', {
       name: 'search_tools',

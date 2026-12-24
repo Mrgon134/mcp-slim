@@ -1,6 +1,6 @@
 {
   "name": "@mrgon134/mcp-slim",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Zero-dependency stdio MCP proxy that replaces bloated tools/list catalogs with search_tools and call_tool.",
   "type": "module",
   "bin": {
@@ -10,6 +10,7 @@
     "bin",
     "src",
     "benchmarks",
+    "eval",
     "scripts",
     "README.md",
     "LICENSE"
@@ -35,6 +36,7 @@
   "scripts": {
     "test": "node --test test/*.test.js",
     "benchmark": "node scripts/run-benchmark.js",
+    "eval": "node eval/run-eval.js",
     "start": "node bin/mcp-slim.js"
   }
 }
