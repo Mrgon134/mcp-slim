@@ -21,7 +21,7 @@ Every MCP host injects the upstream `tools/list` payload into the model context 
 `mcp-slim` keeps the upstream server unchanged. The host sees:
 
 1. `search_tools` — BM25 / keyword search over tool name, description, and parameter names. Strong matches return a one-line description and the **exact** JSON input schema. Weaker matches are listed by name only in `also_matching`. Pass `exclude` to skip tools already seen.
-2. `call_tool` — forwards `{ name, arguments }` to upstream `tools/call` and returns the upstream result untouched.
+2. `call_tool` — forwards `{ name, arguments }` to upstream `tools/call`. Successful upstream results are returned untouched. If the cached tool exists and the upstream call fails (`isError: true` or a JSON-RPC error such as `-32602`), the error is returned with that tool's exact `inputSchema` so the model can fix its arguments without another `search_tools` round-trip. Unknown names are rejected locally with close suggestions and a hint to call `search_tools`.
 
 Optional `--keep toolA,toolB` pins high-frequency tools next to the two meta-tools.
 
@@ -48,8 +48,8 @@ Exposed tools    : search_tools, call_tool
 ┌──────────────────────────────┬──────────┬──────────┬─────────┐
 │ Metric                       │ BEFORE   │ AFTER    │ SAVED   │
 ├──────────────────────────────┼──────────┼──────────┼─────────┤
-│ tools/list JSON bytes        │   38,600 │    1,419 │  96.32% │
-│ Estimated tokens (chars / 4) │    9,650 │      355 │  96.32% │
+│ tools/list JSON bytes        │   38,600 │    1,598 │  95.86% │
+│ Estimated tokens (chars / 4) │    9,650 │      400 │  95.85% │
 └──────────────────────────────┴──────────┴──────────┴─────────┘
 ```
 
@@ -179,15 +179,16 @@ Local checkout, no npx publish required:
         │  also_matching names → search_tools("firecrawl_scrape") for the schema
         │  call_tool({ name: "firecrawl_scrape", arguments: { url } })
         ▼
- ┌─────────────────────────────────────────────┐
- │ mcp-slim                                    │
- │  • stdio JSON-RPC 2.0, newline-delimited    │
- │  • caches upstream tools/list               │
- │  • BM25 search over name/description/params │
- │  • forwards tools/call unchanged            │
- │  • forwards resources, prompts, logging     │
- │  • stdout is reserved for JSON-RPC only     │
- └─────────────────────────────────────────────┘
+ ┌──────────────────────────────────────────────┐
+ │ mcp-slim                                     │
+ │  • stdio JSON-RPC 2.0, newline-delimited     │
+ │  • caches upstream tools/list                │
+ │  • BM25 search over name/description/params  │
+ │  • forwards successful tools/call unchanged  │
+ │  • attaches cached inputSchema on call errors│
+ │  • forwards resources, prompts, logging      │
+ │  • stdout is reserved for JSON-RPC only      │
+ └──────────────────────────────────────────────┘
         │
         │  initialize → tools/list → tools/call
         ▼
@@ -211,7 +212,7 @@ sequenceDiagram
     Host->>Slim: call_tool(browser_click, {...})
     Slim->>Up: tools/call
     Up-->>Slim: result
-    Slim-->>Host: upstream result untouched
+    Slim-->>Host: success untouched; errors include cached inputSchema
 ```
 
 Startup sequence:
@@ -220,7 +221,7 @@ Startup sequence:
 2. Complete the MCP handshake and page through `tools/list`.
 3. Serve the host on stdin/stdout. Logs go to stderr only.
 4. Answer `search_tools` from the in-memory BM25 index.
-5. Forward `call_tool` (and any `--keep` tools) to upstream `tools/call`.
+5. Forward `call_tool` (and any `--keep` tools) to upstream `tools/call`. Successful results stay untouched. Failed `call_tool` invocations attach the cached `inputSchema`; unknown names return suggestions instead of a blind upstream call.
 
 ---
 
@@ -277,7 +278,7 @@ The suite uses `node --test` and covers:
 - stdio JSON-RPC handshake (`initialize`, `tools/list`, `tools/call`)
 - `search_tools` ranking, schema return, `exclude`, and the names-only `also_matching` tail
 - deterministic search eval recall and token savings
-- `call_tool` forwarding and error propagation
+- `call_tool` forwarding, schema-on-error attachment, and unknown-name handling
 - `--keep` passthrough
 - `--benchmark` output and >90% reduction
 - zero stdout pollution (every stdout line is compact JSON-RPC)

@@ -16,7 +16,8 @@ const INSTRUCTIONS = [
   '1. Call search_tools with a keyword query to retrieve matching tool names, one-line descriptions, and exact JSON input schemas.',
   'Weaker matches are listed by name only in also_matching; re-query an exact tool name to load that schema. Pass exclude to skip tools already seen.',
   '2. Call call_tool with { name, arguments } to invoke the chosen upstream tool.',
-  'Do not guess upstream tool names or argument shapes.',
+  'Successful upstream results are returned untouched. If call_tool fails, the error includes the cached inputSchema so you can fix the arguments immediately.',
+  'Do not guess upstream tool names or argument shapes. Unknown names return close suggestions; call search_tools to confirm.',
 ].join(' ');
 
 const LOCAL_METHODS = new Set(['initialize', 'ping', 'tools/list', 'tools/call']);
@@ -270,7 +271,78 @@ export class SlimProxy {
     if (typeof name !== 'string' || !name) {
       return toolTextResult('call_tool requires a string "name".', true);
     }
+    const tool = this.catalog.getTool(name);
+    if (!tool) {
+      const suggestions = this.catalog.suggestNames(name);
+      return toolTextResult(
+        {
+          error: `Unknown upstream tool: ${name}`,
+          ...(suggestions.length ? { suggestions } : {}),
+          hint: 'Call search_tools to discover the exact upstream tool name and input schema, then retry call_tool.',
+        },
+        true,
+      );
+    }
+
     const forwarded = args?.arguments ?? {};
-    return this.client.callTool(name, forwarded);
+    return this.#invokeUpstream(name, forwarded, tool);
   }
+
+  async #invokeUpstream(name, args, tool = this.catalog.getTool(name)) {
+    try {
+      const result = await this.client.callTool(name, args);
+      if (result?.isError) {
+        return attachCachedSchema(result, tool);
+      }
+      return result;
+    } catch (error) {
+      if (error?.rpc && tool) {
+        return attachCachedSchemaFromRpc(error.rpc, tool);
+      }
+      throw error;
+    }
+  }
+}
+
+const SCHEMA_RETRY_HINT =
+  'Retry call_tool with arguments that match this exact inputSchema. Do not guess argument names.';
+
+function cachedSchema(tool) {
+  return tool?.inputSchema ?? { type: 'object' };
+}
+
+function attachCachedSchema(result, tool) {
+  if (!tool) return result;
+  const content = Array.isArray(result?.content) ? [...result.content] : [];
+  content.push({
+    type: 'text',
+    text: JSON.stringify(
+      {
+        hint: SCHEMA_RETRY_HINT,
+        tool: tool.name,
+        inputSchema: cachedSchema(tool),
+      },
+      null,
+      2,
+    ),
+  });
+  return {
+    ...result,
+    content,
+    isError: true,
+  };
+}
+
+function attachCachedSchemaFromRpc(rpc, tool) {
+  return toolTextResult(
+    {
+      error: rpc?.message || 'Upstream tool call failed',
+      code: rpc?.code,
+      ...(rpc?.data !== undefined ? { data: rpc.data } : {}),
+      hint: SCHEMA_RETRY_HINT,
+      tool: tool.name,
+      inputSchema: cachedSchema(tool),
+    },
+    true,
+  );
 }

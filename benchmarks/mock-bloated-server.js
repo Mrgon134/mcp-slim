@@ -807,6 +807,11 @@ async function handleCall(id, params) {
     return;
   }
 
+  if (name === 'browser_click' && (typeof args.ref !== 'string' || !args.ref)) {
+    error(id, -32602, 'Invalid params: ref is required');
+    return;
+  }
+
   result(
     id,
     textResult({
