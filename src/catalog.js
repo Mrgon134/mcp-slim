@@ -39,7 +39,7 @@ export function metaTools(maxResults) {
     {
       name: CALL_TOOL_NAME,
       description:
-        'Invoke an upstream MCP tool by exact name with its arguments. Use search_tools first to discover the tool name and input schema. The upstream result is returned untouched.',
+        'Invoke an upstream MCP tool by exact name with its arguments. Use search_tools first to discover the tool name and input schema. Successful upstream results are returned untouched. On failure, the error includes the cached inputSchema so arguments can be fixed without another search. Unknown names return suggestions and a hint to call search_tools.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -140,6 +140,42 @@ export class ToolCatalog {
 
   isKept(name) {
     return this.keepNames.includes(name);
+  }
+
+  getTool(name) {
+    if (typeof name !== 'string' || !name) return undefined;
+    return this.byName.get(name);
+  }
+
+  suggestNames(query, limit = 5) {
+    if (typeof query !== 'string' || !query.trim()) return [];
+    const cap = Number.isInteger(limit) && limit > 0 ? limit : 5;
+    const lower = query.trim().toLowerCase();
+    const seen = new Set();
+    const suggestions = [];
+
+    const push = (name) => {
+      if (!name || seen.has(name) || suggestions.length >= cap) return;
+      seen.add(name);
+      suggestions.push(name);
+    };
+
+    for (const tool of this.upstreamTools) {
+      if (String(tool.name || '').toLowerCase() === lower) push(tool.name);
+    }
+
+    for (const { tool } of this.index.rank(query)) {
+      push(tool.name);
+    }
+
+    for (const tool of this.upstreamTools) {
+      const nameLower = String(tool.name || '').toLowerCase();
+      if (nameLower.includes(lower) || (lower.length >= 3 && lower.includes(nameLower))) {
+        push(tool.name);
+      }
+    }
+
+    return suggestions;
   }
 }
 
