@@ -98,6 +98,7 @@ export async function runBenchmark({
     maxResults,
     tailResults,
     scoreRatio,
+    serverName: client.serverInfo?.name,
   });
   const after = measureToolsList(catalog.toolsListResult());
   const table = renderBenchmarkTable({

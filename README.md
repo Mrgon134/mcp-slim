@@ -20,7 +20,7 @@ Every MCP host injects the upstream `tools/list` payload into the model context 
 
 `mcp-slim` keeps the upstream server unchanged. The host sees:
 
-1. `search_tools` — BM25 / keyword search over tool name, description, and parameter names. Strong matches return a one-line description and the **exact** JSON input schema. Weaker matches are listed by name only in `also_matching`. Pass `exclude` to skip tools already seen.
+1. `search_tools` — BM25 / keyword search over tool name, description, and parameter names. Strong matches return a one-line description and the **exact** JSON input schema. Weaker matches are listed by name only in `also_matching`. Pass `exclude` to skip tools already seen. The `search_tools` description automatically includes a compact 1-line summary of the hidden tool count and top capability topics so models know when to search instead of guessing or writing ad-hoc scripts.
 2. `call_tool` — forwards `{ name, arguments }` to upstream `tools/call`. Successful upstream results are returned untouched. If the cached tool exists and the upstream call fails (`isError: true` or a JSON-RPC error such as `-32602`), the error is returned with that tool's exact `inputSchema` so the model can fix its arguments without another `search_tools` round-trip. Unknown names are rejected locally with close suggestions and a hint to call `search_tools`.
 
 Optional `--keep toolA,toolB` pins high-frequency tools next to the two meta-tools.
@@ -48,12 +48,14 @@ Exposed tools    : search_tools, call_tool
 ┌──────────────────────────────┬──────────┬──────────┬─────────┐
 │ Metric                       │ BEFORE   │ AFTER    │ SAVED   │
 ├──────────────────────────────┼──────────┼──────────┼─────────┤
-│ tools/list JSON bytes        │   38,600 │    1,598 │  95.86% │
-│ Estimated tokens (chars / 4) │    9,650 │      400 │  95.85% │
+│ tools/list JSON bytes        │   38,600 │    1,746 │  95.48% │
+│ Estimated tokens (chars / 4) │    9,650 │      437 │  95.47% │
 └──────────────────────────────┴──────────┴──────────┴─────────┘
 ```
 
 Token counts are estimated as **character length / 4**. That is a stable, tokenizer-agnostic proxy for prompt size, not a claim about any specific model tokenizer.
+
+`npm run benchmark` and `npm run eval` measure upfront `tools/list` payload reduction and search retrieval recall, not end-to-end LLM cost per task with prompt caching.
 
 Reproduce the same measurement against any stdio server:
 
@@ -277,6 +279,7 @@ The suite uses `node --test` and covers:
 
 - stdio JSON-RPC handshake (`initialize`, `tools/list`, `tools/call`)
 - `search_tools` ranking, schema return, `exclude`, and the names-only `also_matching` tail
+- automatic `search_tools` capability summary for hidden upstream tools
 - deterministic search eval recall and token savings
 - `call_tool` forwarding, schema-on-error attachment, and unknown-name handling
 - `--keep` passthrough

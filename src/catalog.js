@@ -1,3 +1,4 @@
+import { summarizeHiddenTools } from './capability-summary.js';
 import { oneLineDescription } from './protocol.js';
 import { Bm25Index, normalizeExcludeSet } from './search.js';
 
@@ -6,12 +7,18 @@ export const CALL_TOOL_NAME = 'call_tool';
 export const DEFAULT_TAIL_RESULTS = 12;
 export const DEFAULT_SCORE_RATIO = 0.4;
 
-export function metaTools(maxResults) {
+const SEARCH_TOOLS_DESCRIPTION =
+  'Search the upstream MCP tool catalog by keyword. Returns top matches with a one-line description and exact JSON input schema, plus an also_matching names-only tail for weaker hits. Pass exclude to skip tools already seen. Call this before call_tool. Re-query an exact tool name to fetch a tail tool schema.';
+
+export function metaTools(maxResults, capabilitySummary = '') {
+  const description = capabilitySummary
+    ? `${SEARCH_TOOLS_DESCRIPTION} ${capabilitySummary}`
+    : SEARCH_TOOLS_DESCRIPTION;
+
   return [
     {
       name: SEARCH_TOOLS_NAME,
-      description:
-        'Search the upstream MCP tool catalog by keyword. Returns top matches with a one-line description and exact JSON input schema, plus an also_matching names-only tail for weaker hits. Pass exclude to skip tools already seen. Call this before call_tool. Re-query an exact tool name to fetch a tail tool schema.',
+      description,
       inputSchema: {
         type: 'object',
         properties: {
@@ -67,10 +74,13 @@ export class ToolCatalog {
     maxResults = 5,
     tailResults = DEFAULT_TAIL_RESULTS,
     scoreRatio = DEFAULT_SCORE_RATIO,
+    serverName = '',
   } = {}) {
     this.maxResults = maxResults;
     this.tailResults = tailResults;
     this.scoreRatio = scoreRatio;
+    this.serverName = typeof serverName === 'string' ? serverName : '';
+    this.hiddenCapabilitySummary = '';
     this.setTools(tools, keep);
   }
 
@@ -95,10 +105,14 @@ export class ToolCatalog {
     }
 
     this.index = new Bm25Index(this.upstreamTools);
+    this.hiddenCapabilitySummary = summarizeHiddenTools(this.upstreamTools, {
+      keepNames: this.keepNames,
+      serverName: this.serverName,
+    });
   }
 
   exposedTools() {
-    return [...metaTools(this.maxResults), ...this.keptTools];
+    return [...metaTools(this.maxResults, this.hiddenCapabilitySummary), ...this.keptTools];
   }
 
   toolsListResult() {

@@ -26,6 +26,10 @@ export class SlimProxy {
   constructor({ client, catalog, stdin = process.stdin, stdout = process.stdout }) {
     this.client = client;
     this.catalog = catalog;
+    if (this.catalog && !this.catalog.serverName && this.client?.serverInfo?.name) {
+      this.catalog.serverName = this.client.serverInfo.name;
+      this.catalog.setTools(this.catalog.upstreamTools, this.catalog.keepNames);
+    }
     this.stdin = stdin;
     this.stdout = stdout;
     this.initialized = false;
@@ -132,6 +136,7 @@ export class SlimProxy {
     if (this.refreshing) return this.refreshing;
     this.refreshing = (async () => {
       const tools = await this.client.listAllTools();
+      // Recompute the hidden-tool capability summary attached to search_tools.
       this.catalog.setTools(tools);
     })().finally(() => {
       this.refreshing = null;

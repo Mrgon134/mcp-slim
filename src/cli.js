@@ -189,6 +189,7 @@ export async function main(argv) {
     maxResults: options.maxResults,
     tailResults: options.tailResults,
     scoreRatio: options.scoreRatio,
+    serverName: client.serverInfo?.name,
   });
 
   const proxy = new SlimProxy({ client, catalog });
